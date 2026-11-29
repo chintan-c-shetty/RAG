@@ -1,4 +1,10 @@
 {
     "python-envs.defaultEnvManager": "ms-python.python:conda",
-    "python-envs.defaultPackageManager": "ms-python.python:conda"
+    "python-envs.defaultPackageManager": "ms-python.python:conda",
+    // Where Pylance finds our packages: rag_app (old project), rag_workbench (backend), rag_ui (frontend)
+    "python.analysis.extraPaths": [
+        "practice_rag/src",
+        "rag_workbench/backend/src",
+        "rag_workbench/frontend"
+    ]
 }

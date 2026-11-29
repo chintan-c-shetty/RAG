@@ -1,0 +1,33 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu
+
+# RAG components (same pins as rag_app)
+langchain-community==0.4.2
+langchain-core==1.7.4
+langchain-huggingface==1.2.3
+langchain-ollama==1.1.0
+langchain-text-splitters==1.1.3
+langchain-qdrant==1.1.0
+qdrant-client==1.20.0
+pypdf==6.21.4
+pymupdf==2.1
+transformers==5.22.1
+sentence-transformers==6.2.0
+
+# platform
+pydantic-settings==2.16.2
+fastapi==0.165.0
+uvicorn==0.54.0
+python-multipart==0.0.34
+SQLAlchemy[asyncio]==2.1.8
+alembic==1.20.1
+psycopg[binary]==3.3.9
+httpx==0.28.1
+pyjwt==2.15.1
+pwdlib[argon2]==0.4.2
+email-validator==2.4.0
+minio==7.2.20
+redis==8.2.0
+
+# tests
+pytest==9.2.0
