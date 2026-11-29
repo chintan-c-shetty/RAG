@@ -32,6 +32,8 @@ run.sh      starts services + API + UI
 
 ## Run it
 
+Full guide, troubleshooting and where we left off: **[HOW_TO_RUN.md](HOW_TO_RUN.md)**.
+
 Needs Docker, conda (environment `rag`) and Ollama.
 
 ```bash
