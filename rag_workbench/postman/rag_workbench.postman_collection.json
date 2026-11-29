@@ -1,0 +1,1441 @@
+{
+  "info": {
+    "name": "RAG Workbench",
+    "description": "Full API: auth, users, catalog (suggestions), knowledge bases, upload, sync, documents, search, conversations.\n\nRUN IN THIS ORDER (IDs are saved automatically):\n1. Auth > Signup (once) > Login            -> {{token}}\n2. Knowledge bases > Create KB              -> {{kbId}}\n3. Knowledge bases > Upload document        -> {{documentId}}   (Body > form-data > file: pick a PDF)\n4. Knowledge bases > Start sync, then Sync status until status = ready\n5. Conversations > Start conversation       -> {{conversationId}}\n6. Conversations > Ask question, Ask follow-up (answer + top 5 citations print in the Postman console)\n\nAnswers take 20-60 s (multi-query + answer = 2-3 LLM calls). Catalog requests need no login.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000"
+    },
+    {
+      "key": "username",
+      "value": "demo_user"
+    },
+    {
+      "key": "email",
+      "value": "demo@example.com"
+    },
+    {
+      "key": "password",
+      "value": "change-me-123"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "description": "Set by Login."
+    },
+    {
+      "key": "kbName",
+      "value": "HR Policies"
+    },
+    {
+      "key": "kbId",
+      "value": "",
+      "description": "Set by Create KB."
+    },
+    {
+      "key": "documentId",
+      "value": "",
+      "description": "Set by Upload document / List documents."
+    },
+    {
+      "key": "conversationId",
+      "value": "",
+      "description": "Set by Start conversation."
+    },
+    {
+      "key": "chunkIndex",
+      "value": "0"
+    },
+    {
+      "key": "embedderKey",
+      "value": "bge-small"
+    },
+    {
+      "key": "splitterKey",
+      "value": "recursive"
+    },
+    {
+      "key": "loaderKey",
+      "value": "pymupdf"
+    },
+    {
+      "key": "vectorDbKey",
+      "value": "qdrant"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "request": {
+        "method": "GET",
+        "description": "Always 200. status \"ok\" or \"degraded\", per service: postgres, qdrant, minio, redis.",
+        "url": "{{baseUrl}}/health",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+              "pm.test('all services ok', () => pm.expect(pm.response.json().status).to.eql('ok'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Signup",
+          "request": {
+            "method": "POST",
+            "description": "201 created. 409 = username/email taken (just Login). 422 = validation: username 3-50 chars (letters, digits, _ . -), password 8-128 chars, date_of_birth in the past.",
+            "url": "{{baseUrl}}/auth/signup",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{username}}\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"date_of_birth\": \"1998-05-20\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201 or 409', () => pm.expect(pm.response.code).to.be.oneOf([201, 409]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login (username)",
+          "request": {
+            "method": "POST",
+            "description": "Form data, not JSON. Saves {{token}} (valid 60 min). 401 = wrong credentials.",
+            "url": "{{baseUrl}}/auth/login",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "username",
+                  "value": "{{username}}"
+                },
+                {
+                  "key": "password",
+                  "value": "{{password}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if (pm.response.code === 200) { pm.collectionVariables.set('token', pm.response.json().access_token); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login (email)",
+          "request": {
+            "method": "POST",
+            "description": "Same endpoint; the email goes in the 'username' field.",
+            "url": "{{baseUrl}}/auth/login",
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "username",
+                  "value": "{{email}}"
+                },
+                {
+                  "key": "password",
+                  "value": "{{password}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if (pm.response.code === 200) { pm.collectionVariables.set('token', pm.response.json().access_token); }"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Users",
+      "item": [
+        {
+          "name": "Get me",
+          "request": {
+            "method": "GET",
+            "description": "Your profile. 401 = log in again.",
+            "url": "{{baseUrl}}/users/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update profile",
+          "request": {
+            "method": "PATCH",
+            "description": "Send only what changes: username, email, date_of_birth. 409 = taken.",
+            "url": "{{baseUrl}}/users/me",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"date_of_birth\": \"1999-01-15\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Change password",
+          "request": {
+            "method": "PATCH",
+            "description": "Needs current_password (400 if wrong). Updates {{password}} so Login keeps working.",
+            "url": "{{baseUrl}}/users/me",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"current_password\": \"{{password}}\",\n  \"new_password\": \"newsecret123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if (pm.response.code === 200) { pm.collectionVariables.set('password', 'newsecret123'); }"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Catalog (suggestions)",
+      "description": "What a user can choose when creating a KB. Public. Default option first (is_default). Details add config_schema: each user setting with type, default, minimum/maximum or enum.",
+      "auth": {
+        "type": "noauth"
+      },
+      "item": [
+        {
+          "name": "List embedders",
+          "request": {
+            "method": "GET",
+            "description": "bge-small (384-d, 512 tokens, default), mpnet (768-d, 384 tokens), qwen3-embedding (1024-d, 8192 tokens, local Ollama).",
+            "url": "{{baseUrl}}/catalog/embedders"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get embedder",
+          "request": {
+            "method": "GET",
+            "description": "Settings: batch_size, normalize (local) or keep_alive (Ollama).",
+            "url": "{{baseUrl}}/catalog/embedders/{{embedderKey}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List splitters",
+          "request": {
+            "method": "GET",
+            "description": "recursive (characters, default), semantic (topic changes), token (embedder tokens).",
+            "url": "{{baseUrl}}/catalog/splitters"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get splitter",
+          "request": {
+            "method": "GET",
+            "description": "General limits.",
+            "url": "{{baseUrl}}/catalog/splitters/{{splitterKey}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get splitter limits for embedder",
+          "request": {
+            "method": "GET",
+            "description": "Real limits for the chosen embedder: e.g. recursive + bge-small -> chunk_size 50..1530; token + mpnet -> 16..382. chunk_overlap max = 50% of chunk_size.",
+            "url": {
+              "raw": "{{baseUrl}}/catalog/splitters/{{splitterKey}}?embedder={{embedderKey}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "catalog",
+                "splitters",
+                "{{splitterKey}}"
+              ],
+              "query": [
+                {
+                  "key": "embedder",
+                  "value": "{{embedderKey}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get semantic splitter limits",
+          "request": {
+            "method": "GET",
+            "description": "Semantic settings: breakpoint_percentile 50-99, buffer_size 0-3, min_chunk_size, chunk_size (max, per embedder).",
+            "url": {
+              "raw": "{{baseUrl}}/catalog/splitters/semantic?embedder={{embedderKey}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "catalog",
+                "splitters",
+                "semantic"
+              ],
+              "query": [
+                {
+                  "key": "embedder",
+                  "value": "{{embedderKey}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List loaders",
+          "request": {
+            "method": "GET",
+            "description": "pymupdf (default), pypdf.",
+            "url": {
+              "raw": "{{baseUrl}}/catalog/loaders?file_type=pdf",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "catalog",
+                "loaders"
+              ],
+              "query": [
+                {
+                  "key": "file_type",
+                  "value": "pdf"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get loader",
+          "request": {
+            "method": "GET",
+            "description": "pymupdf: extract_tables. pypdf: extraction_mode.",
+            "url": "{{baseUrl}}/catalog/loaders/{{loaderKey}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List vector databases",
+          "request": {
+            "method": "GET",
+            "description": "qdrant (hosted by us).",
+            "url": "{{baseUrl}}/catalog/vector-databases"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get vector database",
+          "request": {
+            "method": "GET",
+            "description": "No user settings (URL/key stay on the server).",
+            "url": "{{baseUrl}}/catalog/vector-databases/{{vectorDbKey}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Knowledge bases",
+      "description": "Create = store choices (status draft). Upload PDFs, then Start sync. Settings are editable only while draft.",
+      "item": [
+        {
+          "name": "Create KB",
+          "request": {
+            "method": "POST",
+            "description": "Saves {{kbId}}. 422 = invalid choice (loc + msg per problem). 409 = name already used (case-insensitive): change {{kbName}} or use List my KBs.",
+            "url": "{{baseUrl}}/kbs",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{kbName}}\",\n  \"description\": \"Leave, travel and security policies\",\n  \"embedder\": {\n    \"key\": \"bge-small\",\n    \"config\": {\n      \"batch_size\": 32,\n      \"normalize\": true\n    }\n  },\n  \"splitter\": {\n    \"key\": \"recursive\",\n    \"config\": {\n      \"chunk_size\": 800,\n      \"chunk_overlap\": 80\n    }\n  },\n  \"loader\": {\n    \"key\": \"pymupdf\",\n    \"config\": {\n      \"extract_tables\": null\n    }\n  },\n  \"vector_db\": {\n    \"key\": \"qdrant\",\n    \"config\": {}\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201 or 409', () => pm.expect(pm.response.code).to.be.oneOf([201, 409]));",
+                  "if (pm.response.code === 201) { pm.collectionVariables.set('kbId', pm.response.json().kb_id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create KB (semantic splitter)",
+          "request": {
+            "method": "POST",
+            "description": "Cuts where the topic changes. Saves {{kbId}}.",
+            "url": "{{baseUrl}}/kbs",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Policies (semantic)\",\n  \"embedder\": {\n    \"key\": \"bge-small\"\n  },\n  \"splitter\": {\n    \"key\": \"semantic\",\n    \"config\": {\n      \"breakpoint_percentile\": 95,\n      \"buffer_size\": 1,\n      \"min_chunk_size\": 100,\n      \"chunk_size\": 1000\n    }\n  },\n  \"loader\": {\n    \"key\": \"pymupdf\"\n  },\n  \"vector_db\": {\n    \"key\": \"qdrant\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201 or 409', () => pm.expect(pm.response.code).to.be.oneOf([201, 409]));",
+                  "if (pm.response.code === 201) { pm.collectionVariables.set('kbId', pm.response.json().kb_id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create KB (token splitter)",
+          "request": {
+            "method": "POST",
+            "description": "chunk_size counts the embedder's tokens (mpnet max 382). Saves {{kbId}}.",
+            "url": "{{baseUrl}}/kbs",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Manuals (tokens)\",\n  \"embedder\": {\n    \"key\": \"mpnet\"\n  },\n  \"splitter\": {\n    \"key\": \"token\",\n    \"config\": {\n      \"chunk_size\": 256,\n      \"chunk_overlap\": 32\n    }\n  },\n  \"loader\": {\n    \"key\": \"pypdf\",\n    \"config\": {\n      \"extraction_mode\": \"layout\"\n    }\n  },\n  \"vector_db\": {\n    \"key\": \"qdrant\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201 or 409', () => pm.expect(pm.response.code).to.be.oneOf([201, 409]));",
+                  "if (pm.response.code === 201) { pm.collectionVariables.set('kbId', pm.response.json().kb_id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List my KBs",
+          "request": {
+            "method": "GET",
+            "description": "Newest first. Saves the first KB's id into {{kbId}} if none is set.",
+            "url": "{{baseUrl}}/kbs"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const kbs = pm.response.json();",
+                  "if (kbs.length && !pm.collectionVariables.get('kbId')) { pm.collectionVariables.set('kbId', kbs[0].kb_id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get KB",
+          "request": {
+            "method": "GET",
+            "description": "Choices, status, editable, document counts.",
+            "url": "{{baseUrl}}/kbs/{{kbId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Rename KB",
+          "request": {
+            "method": "PATCH",
+            "description": "Name/description: any time.",
+            "url": "{{baseUrl}}/kbs/{{kbId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"HR policies 2026\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Change KB settings (draft only)",
+          "request": {
+            "method": "PATCH",
+            "description": "Only before the first sync (else 409 locked). Send embedder + splitter together when the chunk size no longer fits.",
+            "url": "{{baseUrl}}/kbs/{{kbId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"embedder\": {\n    \"key\": \"bge-small\"\n  },\n  \"splitter\": {\n    \"key\": \"recursive\",\n    \"config\": {\n      \"chunk_size\": 1000,\n      \"chunk_overlap\": 100\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200 or 409', () => pm.expect(pm.response.code).to.be.oneOf([200, 409]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Upload document",
+          "request": {
+            "method": "POST",
+            "description": "Body > form-data > file: choose a PDF. Saves {{documentId}}. 409 = same content already in this KB (see detail.existing_document; delete it first to re-upload). 415 = not a PDF. 413 = over 50 MB.",
+            "url": "{{baseUrl}}/kbs/{{kbId}}/documents",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": [],
+                  "description": "Pick a PDF"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201 or 409', () => pm.expect(pm.response.code).to.be.oneOf([201, 409]));",
+                  "if (pm.response.code === 201) { pm.collectionVariables.set('documentId', pm.response.json().document_id); }",
+                  "if (pm.response.code === 409) { console.log('DUPLICATE:', JSON.stringify(pm.response.json().detail)); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Start sync",
+          "request": {
+            "method": "POST",
+            "description": "202 = processing in the background, one document at a time. 409 = already running or nothing to sync.",
+            "url": "{{baseUrl}}/kbs/{{kbId}}/sync"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 202 or 409', () => pm.expect(pm.response.code).to.be.oneOf([202, 409]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sync status",
+          "request": {
+            "method": "GET",
+            "description": "Send again every few seconds until status is ready (or failed: see sync_error).",
+            "url": "{{baseUrl}}/kbs/{{kbId}}/sync"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const s = pm.response.json();",
+                  "console.log(`status=${s.status} indexed=${s.documents.indexed}/${s.documents.total} failed=${s.documents.failed}`, s.current_document ? 'now: ' + s.current_document.filename : '');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Search KB (no answer)",
+          "request": {
+            "method": "POST",
+            "description": "Retrieval only: multi-query (2 extra queries) + RRF -> top 5 citations with score and page link. All settings optional.",
+            "url": "{{baseUrl}}/kbs/{{kbId}}/search",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"How many days of annual leave do I get?\",\n  \"settings\": {\n    \"query_transform\": \"multi_query\",\n    \"extra_queries\": 2,\n    \"k_per_query\": 5,\n    \"top_n\": 5,\n    \"min_score\": 0.3\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const r = pm.response.json();",
+                  "console.log('QUERIES:', r.queries.join(' | '));",
+                  "r.citations.forEach(c => console.log(`[${c.rank}] score=${c.score} ${c.filename} p${c.page_number}: ${c.url}`));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete KB",
+          "request": {
+            "method": "DELETE",
+            "description": "204. Deletes files, chunks, vectors, documents and conversations. 409 while syncing.",
+            "url": "{{baseUrl}}/kbs/{{kbId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 204', () => pm.expect(pm.response.code).to.be.oneOf([204]));",
+                  "if (pm.response.code === 204) { pm.collectionVariables.set('kbId', ''); }"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Documents",
+      "description": "Documents in your KBs and their chunks. Upload is in Knowledge bases.",
+      "item": [
+        {
+          "name": "List my documents",
+          "request": {
+            "method": "GET",
+            "description": "Newest first. Saves the first document's id into {{documentId}}.",
+            "url": {
+              "raw": "{{baseUrl}}/documents?kb_id={{kbId}}&limit=50&offset=0",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "documents"
+              ],
+              "query": [
+                {
+                  "key": "kb_id",
+                  "value": "{{kbId}}"
+                },
+                {
+                  "key": "status",
+                  "value": "indexed",
+                  "disabled": true,
+                  "description": "uploaded | processing | indexed | failed"
+                },
+                {
+                  "key": "limit",
+                  "value": "50"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "const items = pm.response.json().items;",
+                  "if (items.length) { pm.collectionVariables.set('documentId', items[0].document_id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get document",
+          "request": {
+            "method": "GET",
+            "description": "Status, chunk_count, ingest_config (how it was chunked), error if failed.",
+            "url": "{{baseUrl}}/documents/{{documentId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List document chunks",
+          "request": {
+            "method": "GET",
+            "description": "Chunks in reading order with exact text.",
+            "url": {
+              "raw": "{{baseUrl}}/documents/{{documentId}}/chunks?limit=50&offset=0",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "documents",
+                "{{documentId}}",
+                "chunks"
+              ],
+              "query": [
+                {
+                  "key": "page_number",
+                  "value": "1",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "50"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get chunk",
+          "request": {
+            "method": "GET",
+            "description": "One chunk + previous_index / next_index (see the overlap).",
+            "url": "{{baseUrl}}/documents/{{documentId}}/chunks/{{chunkIndex}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get document link",
+          "request": {
+            "method": "GET",
+            "description": "Temporary link to the PDF (expires after expires_in seconds).",
+            "url": "{{baseUrl}}/documents/{{documentId}}/link"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete document",
+          "request": {
+            "method": "DELETE",
+            "description": "204. Removes file, chunks and vectors; then the same file can be uploaded again. 409 while it is processing.",
+            "url": "{{baseUrl}}/documents/{{documentId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 204', () => pm.expect(pm.response.code).to.be.oneOf([204]));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Conversations",
+      "description": "Pick a KB, ask questions. Follow-ups are understood from recent turns (Redis; reloaded from Postgres when reopened). Each answer: content citing [1]..[5], queries, citations ranked by RRF with score (0-1), page, exact text, url (opens the PDF at the page; fresh on every GET).",
+      "item": [
+        {
+          "name": "Start conversation",
+          "request": {
+            "method": "POST",
+            "description": "Saves {{conversationId}}. The KB is fixed for the conversation. 409 = KB has no indexed documents yet.",
+            "url": "{{baseUrl}}/conversations",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kb_id\": \"{{kbId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', () => pm.expect(pm.response.code).to.be.oneOf([201]));",
+                  "if (pm.response.code === 201) { pm.collectionVariables.set('conversationId', pm.response.json().conversation_id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Ask question",
+          "request": {
+            "method": "POST",
+            "description": "Answer + top 5 citations + queries (printed in the console). 503 = a model/service failed; nothing saved.",
+            "url": "{{baseUrl}}/conversations/{{conversationId}}/messages",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How many days of annual leave do I get?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if (pm.response.code === 200) {",
+                  "  const a = pm.response.json().answer;",
+                  "  console.log('QUESTION SEARCHED:', a.question);",
+                  "  console.log('ANSWER:', a.content);",
+                  "  console.log('QUERIES:', a.queries.join(' | '));",
+                  "  a.citations.forEach(c => console.log(`[${c.rank}] score=${c.score} found_by=${c.found_by} ${c.filename} p${c.page_number}: ${c.url}`));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Ask follow-up",
+          "request": {
+            "method": "POST",
+            "description": "answer.question shows the rewritten standalone question.",
+            "url": "{{baseUrl}}/conversations/{{conversationId}}/messages",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"And what about sick days?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if (pm.response.code === 200) {",
+                  "  const a = pm.response.json().answer;",
+                  "  console.log('QUESTION SEARCHED:', a.question);",
+                  "  console.log('ANSWER:', a.content);",
+                  "  console.log('QUERIES:', a.queries.join(' | '));",
+                  "  a.citations.forEach(c => console.log(`[${c.rank}] score=${c.score} found_by=${c.found_by} ${c.filename} p${c.page_number}: ${c.url}`));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Ask another follow-up",
+          "request": {
+            "method": "POST",
+            "description": "'it' is resolved from the previous turns.",
+            "url": "{{baseUrl}}/conversations/{{conversationId}}/messages",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"Does it carry over to next year?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if (pm.response.code === 200) {",
+                  "  const a = pm.response.json().answer;",
+                  "  console.log('QUESTION SEARCHED:', a.question);",
+                  "  console.log('ANSWER:', a.content);",
+                  "  console.log('QUERIES:', a.queries.join(' | '));",
+                  "  a.citations.forEach(c => console.log(`[${c.rank}] score=${c.score} found_by=${c.found_by} ${c.filename} p${c.page_number}: ${c.url}`));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Ask with custom settings",
+          "request": {
+            "method": "POST",
+            "description": "All settings optional (these are the defaults). query_transform 'none' = no multi-query (faster).",
+            "url": "{{baseUrl}}/conversations/{{conversationId}}/messages",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"Who approves annual leave?\",\n  \"settings\": {\n    \"query_transform\": \"multi_query\",\n    \"extra_queries\": 2,\n    \"k_per_query\": 5,\n    \"top_n\": 5,\n    \"min_score\": 0.3\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if (pm.response.code === 200) {",
+                  "  const a = pm.response.json().answer;",
+                  "  console.log('QUESTION SEARCHED:', a.question);",
+                  "  console.log('ANSWER:', a.content);",
+                  "  console.log('QUERIES:', a.queries.join(' | '));",
+                  "  a.citations.forEach(c => console.log(`[${c.rank}] score=${c.score} found_by=${c.found_by} ${c.filename} p${c.page_number}: ${c.url}`));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Ask out-of-scope question",
+          "request": {
+            "method": "POST",
+            "description": "Nothing relevant -> \"I couldn't find this in the documents.\" with no citations.",
+            "url": "{{baseUrl}}/conversations/{{conversationId}}/messages",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"What is the capital of France?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));",
+                  "if (pm.response.code === 200) {",
+                  "  const a = pm.response.json().answer;",
+                  "  console.log('QUESTION SEARCHED:', a.question);",
+                  "  console.log('ANSWER:', a.content);",
+                  "  console.log('QUERIES:', a.queries.join(' | '));",
+                  "  a.citations.forEach(c => console.log(`[${c.rank}] score=${c.score} found_by=${c.found_by} ${c.filename} p${c.page_number}: ${c.url}`));",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List my conversations",
+          "request": {
+            "method": "GET",
+            "description": "Most recently active first. Total in X-Total-Count header.",
+            "url": {
+              "raw": "{{baseUrl}}/conversations?limit=50&offset=0",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "conversations"
+              ],
+              "query": [
+                {
+                  "key": "kb_id",
+                  "value": "{{kbId}}",
+                  "disabled": true
+                },
+                {
+                  "key": "limit",
+                  "value": "50"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get conversation (reopen)",
+          "request": {
+            "method": "GET",
+            "description": "All messages in order; answers with queries and citations (fresh links).",
+            "url": "{{baseUrl}}/conversations/{{conversationId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Rename conversation",
+          "request": {
+            "method": "PATCH",
+            "description": "",
+            "url": "{{baseUrl}}/conversations/{{conversationId}}",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Leave questions\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => pm.expect(pm.response.code).to.be.oneOf([200]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete conversation",
+          "request": {
+            "method": "DELETE",
+            "description": "204. Deletes its messages.",
+            "url": "{{baseUrl}}/conversations/{{conversationId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 204', () => pm.expect(pm.response.code).to.be.oneOf([204]));",
+                  "if (pm.response.code === 204) { pm.collectionVariables.set('conversationId', ''); }"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

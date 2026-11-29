@@ -4,13 +4,26 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+.venv/
+venv/
 
-# Environment / secrets
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Environment / secrets (copy the .env.example files instead)
 .env
+.env.*
+!.env.example
 
 # Data (PDFs can be large or private)
 data/
 
-# Editors
+# Editors / OS
 .vscode/*
 !.vscode/settings.json
+.idea/
+.DS_Store
